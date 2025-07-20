@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MyChat</string>
+    <string name="call_an_active_user">Call an active user</string>
+    <string name="call_a_user">CALL A USER</string>
+</resources>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <group android:checkableBehavior="single">
+        <item
+            android:id="@+id/action_reconnect"
+            android:icon="@android:drawable/stat_notify_sync"
+            android:title="Reconnect" />
+
+        <item
+            android:id="@+id/nav_change_nickname"
+            android:icon="@drawable/ic_person"
+            android:title="Change Name" />
+
+        <item
+            android:id="@+id/nav_theme"
+            android:icon="@android:drawable/ic_menu_mapmode"
+            android:title="Change Theme" />
+
+        <item
+            android:id="@+id/nav_ping_test"
+            android:icon="@android:drawable/btn_star_big_on"
+            android:title="Ping Test" />
+
+        <item
+            android:id="@+id/nav_about"
+            android:icon="@android:drawable/ic_menu_info_details"
+            android:title="About" />
+
+
+        <item
+            android:id="@+id/nav_logout"
+            android:icon="@drawable/ic_logout"
+            android:title="Log Out" />
+    </group>
+</menu>

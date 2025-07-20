@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="blue">#2AACEB</color>
+    <!-- Call screen backgrounds -->
+    <color name="incoming_call_background">#1a1a2e</color>
+    <color name="call_background">#16213e</color>
+
+    <!-- Button backgrounds -->
+    <color name="accept_button_color">#4CAF50</color>
+    <color name="decline_button_color">#F44336</color>
+    <color name="speaker_button_color">#2196F3</color>
+    <color name="hangup_button_color">#F44336</color>
+
+    <!-- Circle background -->
+    <color name="circle_background_color">#33FFFFFF</color>
+</resources>
