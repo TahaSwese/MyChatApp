@@ -68,7 +68,6 @@ public class ImageManager {
     private final NicknameProvider nicknameProvider;
     private final ImageAppendListener imageAppendListener;
     private Bitmap currentDialogImage;
-
     public ImageManager(Activity activity, ConnectionManager connectionManager, NicknameProvider nicknameProvider, ImageAppendListener listener) {
         this.activity = activity;
         this.context = activity.getApplicationContext();
