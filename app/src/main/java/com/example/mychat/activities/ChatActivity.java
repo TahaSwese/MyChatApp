@@ -3,9 +3,12 @@ package com.example.mychat.activities;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Application;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -14,6 +17,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.IBinder;
 import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.Menu;
@@ -42,6 +46,7 @@ import com.example.mychat.managers.ConnectionManager;
 import com.example.mychat.managers.ImageManager;
 import com.example.mychat.managers.VideoManager;
 import com.example.mychat.models.ChatMessage;
+import com.example.mychat.services.ConnectionService;
 import com.example.mychat.views.AboutActivity;
 import com.example.mychat.views.NicknameActivity;
 import com.github.chrisbanes.photoview.PhotoView;
@@ -75,20 +80,46 @@ public class ChatActivity extends AppCompatActivity
     private ChatAdapter chatAdapter;
     private String nickname;
     private String myServerId;
-
-    private ConnectionManager connectionManager;
     private VideoManager videoManager;
     private ImageManager imageManager;
 
     private boolean isInitialConnection = true;
     private long pingStartTime;
-
+    private ConnectionService connectionService;
+    private boolean isServiceBound = false;
+    private String pendingNicknameChange = null;
     private static final String SERVER_IP = "TahaSwese-20000.portmap.io";
     private static final int SERVER_PORT = 20000;
     private static final int NICKNAME_CHANGE_REQUEST = 100;
     private static final int STORAGE_PERMISSION_REQUEST = 112;
 
-    // Utility method to show Toast at the top
+    private final ServiceConnection serviceConnection = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName className, IBinder service) {
+            ConnectionService.LocalBinder binder = (ConnectionService.LocalBinder) service;
+            connectionService = binder.getService();
+            isServiceBound = true;
+            Timber.d("ChatActivity connected to ConnectionService.");
+
+            setupConnection();
+
+            videoManager.setConnectionManager(connectionService);
+            imageManager.setConnectionManager(connectionService);
+            // After the service is connected and ready, check for any pending tasks.
+            if (pendingNicknameChange != null) {
+                Timber.d("Service is now connected. Sending pending nickname change: '%s'", pendingNicknameChange);
+                connectionService.changeNickname(pendingNicknameChange);
+                // Clear the pending task so it doesn't run again.
+                pendingNicknameChange = null;
+            }
+        }
+        @Override
+        public void onServiceDisconnected(ComponentName arg0) {
+            isServiceBound = false;
+            connectionService = null;
+            Timber.d("ChatActivity disconnected from ConnectionService.");
+        }
+    };
     private void showTopToast(String message) {
         Toast toast = Toast.makeText(this, message, Toast.LENGTH_SHORT);
         toast.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 100);
@@ -107,7 +138,6 @@ public class ChatActivity extends AppCompatActivity
         setupDrawer();
         setupRecyclerView();
         setupListeners();
-        setupConnection();
 
         getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
             @Override
@@ -121,12 +151,55 @@ public class ChatActivity extends AppCompatActivity
         });
     }
 
+    @Override
+    protected void onStart() {
+        super.onStart();
+        // Start the service to ensure it runs in the foreground, and then bind to it.
+        Intent intent = new Intent(this, ConnectionService.class);
+        startService(intent);
+        bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // Unbind from the service when the activity is no longer visible.
+        // This prevents memory leaks and still allows the service to run in the background.
+        if (isServiceBound) {
+            // Remove the listener to avoid the service trying to talk to a non-visible activity.
+            connectionService.setMessageListener(null);
+            unbindService(serviceConnection);
+            isServiceBound = false;
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (videoManager != null) videoManager.destroy();
+        if (imageManager != null) imageManager.destroy();
+        ZegoUIKitPrebuiltCallService.unInit();
+
+        // If the activity is being permanently destroyed, we should disconnect and stop the service.
+        if (isFinishing()) {
+            if (isServiceBound) {
+                connectionService.disconnect(); // disconnect() will call stopSelf()
+            }
+        }
+    }
+    // ============================================================================ \\
+    //                 SETUP THE CONNECTION                                         \\
+    //============================================================================= \\
     private void setupConnection() {
-        sendButton.setEnabled(false);
-        connectionManager.setMessageListener(new ConnectionManager.MessageListener() {
+        if (!isServiceBound || connectionService == null) {
+            Timber.e("setupConnection called but service is not bound!");
+            return;
+        }
+
+        sendButton.setEnabled(false); // Always start disabled.
+        connectionService.setMessageListener(new ConnectionManager.MessageListener() {
             @Override
             public void onMessageReceived(String rawMessage) {
-                // --- PING TEST RESPONSE HANDLING IS RESTORED HERE ---
                 if ("/pongtest".equals(rawMessage)) {
                     handlePingResponse();
                     return;
@@ -137,13 +210,10 @@ public class ChatActivity extends AppCompatActivity
             public void onConnected() {
                 runOnUiThread(() -> {
                     addSystemMessage("Connected to server!");
-                    if (isInitialConnection) {
-                        isInitialConnection = false;
-                    }
+                    if (isInitialConnection) isInitialConnection = false;
                     setReconnectButtonEnabled(false);
                 });
             }
-
             @Override
             public void onDisconnected() {
                 runOnUiThread(() -> {
@@ -160,7 +230,6 @@ public class ChatActivity extends AppCompatActivity
                     if (chatAdapter != null) chatAdapter.setMyServerId(myServerId);
                     if (userId != null) {
                         setupZegoUIKit(userId, nickname);
-                        // ONLY enable sending now that we have a valid ID.
                         sendButton.setEnabled(true);
                     }
                 });
@@ -168,17 +237,27 @@ public class ChatActivity extends AppCompatActivity
             @Override
             public void onConnectionFailed(String reason) {
                 runOnUiThread(() -> {
-                    addSystemMessage("Connection failed: " + reason);
+                    addSystemMessage("Connection failed: \n"+"Your not connected to the internet" );
                     setReconnectButtonEnabled(true);
                 });
             }
         });
-        connectionManager.connect(SERVER_IP, SERVER_PORT, nickname);
+
+        // Connect only if the service isn't already connected.
+        if (!connectionService.isConnected()) {
+            connectionService.connect(SERVER_IP, SERVER_PORT, nickname);
+        } else {
+            // If we are already connected, update the UI to reflect the state
+            sendButton.setEnabled(true);
+            myServerId = connectionService.getMyServerId();
+            if (chatAdapter != null) chatAdapter.setMyServerId(myServerId);
+            setReconnectButtonEnabled(false);
+        }
     }
     private void testPingToServer() {
-        if (connectionManager.isConnected()) {
+        if (isServiceBound && connectionService.isConnected()) {
             pingStartTime = System.currentTimeMillis();
-            connectionManager.sendMessage("/pingtest");
+            connectionService.sendMessage("/pingtest");
         } else {
             new AlertDialog.Builder(this)
                     .setTitle("Ping Test Failed")
@@ -329,9 +408,8 @@ public class ChatActivity extends AppCompatActivity
     }
 
     private void setupManagers() {
-        connectionManager = ConnectionManager.getInstance();
-        videoManager = new VideoManager(this, connectionManager, this);
-        imageManager = new ImageManager(this, connectionManager, this);
+        videoManager = new VideoManager(this, null, this);
+        imageManager = new ImageManager(this, null, this);
     }
 
     private void setupToolbar() {
@@ -375,23 +453,49 @@ public class ChatActivity extends AppCompatActivity
         }
     }
     private void handleIncomingVideo(String message) {
+        Timber.d("Handling incoming video message: %s", message);
         try {
-            String[] parts = message.split(" ", 3);
-            String senderId = parts[0];
-            String messageId = parts[1];
-            String base64Data = parts[2];
-            String senderName = findSenderNameById(senderId);
+            // Regex for: <senderId> [Sender Name] <messageId> <base64Data>
+            Pattern pattern = Pattern.compile("(\\S+) \\[(.*?)] (\\S+) (.*)");
+            Matcher matcher = pattern.matcher(message);
 
-            byte[] videoBytes = Base64.getDecoder().decode(base64Data);
-            File videoFile = new File(getCacheDir(), messageId + ".mp4");
-            try (FileOutputStream fos = new FileOutputStream(videoFile)) {
-                fos.write(videoBytes);
+            if (matcher.find()) {
+                String senderId = matcher.group(1);
+                String senderName = matcher.group(2);
+                String messageId = matcher.group(3);
+                String base64Data = matcher.group(4);
+                Timber.d("Successfully parsed video. Sender: %s, Name: %s, MsgID: %s", senderId, senderName, messageId);
+
+                byte[] videoBytes = Base64.getDecoder().decode(base64Data);
+
+                // Use the unique messageId for the filename to avoid collisions and ensure it's found later
+                File videoFile = new File(getCacheDir(), messageId + ".mp4");
+                try (FileOutputStream fos = new FileOutputStream(videoFile)) {
+                    fos.write(videoBytes);
+                }
+
+                // Get the URI of the successfully saved file
+                Uri videoFileUri = Uri.fromFile(videoFile);
+                Timber.d("Video saved to cache at: %s", videoFileUri.toString());
+
+                // Create a new ChatMessage with the correct, playable file path
+                addMessage(new ChatMessage(
+                        messageId,
+                        System.currentTimeMillis(),
+                        senderName,
+                        senderId,
+                        ChatMessage.MessageType.VIDEO,
+                        videoFileUri.toString() // Use the URI of the saved file
+                ));
+            } else {
+                Timber.e("Could not parse incoming video message: " + message);
             }
-            addMessage(new ChatMessage(messageId, System.currentTimeMillis(), senderName, senderId, ChatMessage.MessageType.VIDEO, Uri.fromFile(videoFile).toString()));
+
         } catch (Exception e) {
             Timber.e(e, "Error handling incoming video");
         }
     }
+
     private void handleIncomingTextMessage(String message) {
         Pattern pattern = Pattern.compile("(\\S+) \\[(.*?)]:\\s(.*)");
         Matcher matcher = pattern.matcher(message);
@@ -403,32 +507,44 @@ public class ChatActivity extends AppCompatActivity
         }
     }
     private void handleIncomingImage(String message) {
+        Timber.d("Handling incoming image message: %s", message);
         try {
+            // Regex for: <senderId> [Sender Name] <base64Data>
             Pattern pattern = Pattern.compile("(\\S+) \\[(.*?)] (.*)");
             Matcher matcher = pattern.matcher(message);
 
             if (matcher.find()) {
                 String senderId = matcher.group(1);
-                String senderName = matcher.group(2); // <-- We get the name directly now!
+                String senderName = matcher.group(2);
                 String base64Data = matcher.group(3);
+                Timber.d("Successfully parsed image. Sender: %s, Name: %s", senderId, senderName);
 
                 byte[] imageBytes = Base64.getDecoder().decode(base64Data);
                 Bitmap bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.length);
 
-                // Create a temporary file to store the image
+                // Use a unique name for the image file
                 File imageFile = new File(getCacheDir(), "img_" + System.currentTimeMillis() + ".jpg");
                 try (FileOutputStream fos = new FileOutputStream(imageFile)) {
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
                 }
 
-                // Add the message to the chat display
-                addMessage(new ChatMessage("img_" + imageFile.getName(), System.currentTimeMillis(), senderName, senderId, ChatMessage.MessageType.IMAGE, Uri.fromFile(imageFile).toString()));
+                // Get the URI of the saved image file
+                Uri imageFileUri = Uri.fromFile(imageFile);
+                Timber.d("Image saved to cache at: %s", imageFileUri.toString());
+
+                // Create a ChatMessage with the correct, viewable file path
+                addMessage(new ChatMessage(
+                        "img_" + imageFile.getName(), // message ID can be simpler here
+                        System.currentTimeMillis(),
+                        senderName,
+                        senderId,
+                        ChatMessage.MessageType.IMAGE,
+                        imageFileUri.toString() // Use the URI of the saved file
+                ));
 
             } else {
-                // Add a log in case the message format is unexpected
                 Timber.e("Could not parse incoming image message: " + message);
             }
-
         } catch (Exception e) {
             Timber.e(e, "Error handling incoming image");
         }
@@ -474,11 +590,10 @@ public class ChatActivity extends AppCompatActivity
         }
         return "Unknown"; // Fallback
     }
-
     private void sendTextMessage() {
         String content = messageInput.getText().toString().trim();
-        if (content.isEmpty() || !connectionManager.isConnected()) return;
-        connectionManager.sendMessage(content);
+        if (content.isEmpty() || !isServiceBound || !connectionService.isConnected()) return;
+        connectionService.sendMessage(content);
         addMessage(new ChatMessage("msg_" + System.currentTimeMillis(), content, System.currentTimeMillis(), nickname, myServerId, ChatMessage.MessageType.TEXT));
         messageInput.setText("");
     }
@@ -557,12 +672,31 @@ public class ChatActivity extends AppCompatActivity
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
         if (resultCode != RESULT_OK) return;
+
         if (requestCode == NICKNAME_CHANGE_REQUEST) {
-            loadPrefs();
+            String newNickname = getSharedPreferences("ChatPrefs", MODE_PRIVATE).getString("nickname", "Anonymous");
+            Timber.d("onActivityResult: New nickname loaded: '%s'", newNickname);
+
+            // Update local UI immediately for a responsive feel
+            this.nickname = newNickname;
             updateDrawerHeader();
-            if (connectionManager.isConnected()) connectionManager.changeNickname(nickname);
-            if (chatAdapter != null) chatAdapter.notifyDataSetChanged();
+
+            // --- NEW, ROBUST LOGIC ---
+            if (isServiceBound && connectionService.isConnected()) {
+                // The ideal case: service is ready, send the command now.
+                Timber.d("Service is ready. Sending nickname change command immediately.");
+                connectionService.changeNickname(newNickname);
+            } else {
+                // The race condition case: service is not ready.
+                // Store the new nickname to be sent later.
+                Timber.w("Service not bound. Storing '%s' as a pending nickname change.", newNickname);
+                this.pendingNicknameChange = newNickname;
+            }
+            if (chatAdapter != null) {
+                chatAdapter.notifyDataSetChanged();
+            }
         } else if (requestCode == VideoManager.PICK_VIDEO) {
             videoManager.handleActivityResult(requestCode, resultCode, data);
         } else if (requestCode == ImageManager.PICK_IMAGE) {
@@ -580,20 +714,9 @@ public class ChatActivity extends AppCompatActivity
         loadPrefs();
         updateDrawerHeader();
     }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        if (videoManager != null) videoManager.destroy();
-        if (imageManager != null) imageManager.destroy();
-        if (connectionManager.isConnected()) connectionManager.disconnect();
-        ZegoUIKitPrebuiltCallService.unInit();
-    }
-
     private void loadPrefs() {
         nickname = getSharedPreferences("ChatPrefs", MODE_PRIVATE).getString("nickname", "Anonymous");
     }
-
     private void updateDrawerHeader() {
         if (navigationView != null) {
             View headerView = navigationView.getHeaderView(0);
@@ -602,14 +725,12 @@ public class ChatActivity extends AppCompatActivity
             }
         }
     }
-
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
         getMenuInflater().inflate(R.menu.toolbar_menu, menu);
         setReconnectButtonEnabled(false);
         return true;
     }
-
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         int id = item.getItemId();
@@ -618,15 +739,15 @@ public class ChatActivity extends AppCompatActivity
             drawerLayout.openDrawer(GravityCompat.END);
             return true;
         } else if (id == R.id.action_reconnect) {
-            setReconnectButtonEnabled(false);
-            connectionManager.connect(SERVER_IP, SERVER_PORT, nickname);
+            if(isServiceBound && !connectionService.isConnected()) {
+                setReconnectButtonEnabled(false);
+                connectionService.connect(SERVER_IP, SERVER_PORT, nickname);
+            }
             return true;
         } else if (id == R.id.action_call || id == R.id.action_video_call) {
-
             handleCallAction(id == R.id.action_video_call);
             return true;
         }
-
         return super.onOptionsItemSelected(item);
     }
     @Override
@@ -641,8 +762,10 @@ public class ChatActivity extends AppCompatActivity
         } else if (id == R.id.nav_ping_test) {
             testPingToServer();
         } else if (id == R.id.action_reconnect) {
-            setReconnectButtonEnabled(false);
-            connectionManager.connect(SERVER_IP, SERVER_PORT, nickname);
+            if (isServiceBound && !connectionService.isConnected()) {
+                setReconnectButtonEnabled(false);
+                connectionService.connect(SERVER_IP, SERVER_PORT, nickname);
+            }
         } else if (id == R.id.nav_logout) {
             logout();
         }
@@ -650,29 +773,22 @@ public class ChatActivity extends AppCompatActivity
         return true;
     }
     private void handleCallAction(boolean isVideo) {
-        // 1. Check if the Zego service is even ready.
+        if (!isServiceBound || !connectionService.isConnected()) {
+            showTopToast("You must be connected to the server to make a call.");
+            return;
+        }
         if (ZegoUIKit.getLocalUser() == null || ZegoUIKit.getLocalUser().userID == null || ZegoUIKit.getLocalUser().userID.isEmpty()) {
             showTopToast("Still connecting to calling service, please wait a moment.");
             return;
         }
-
-        // 2. Check if we are connected to our chat server.
-        if (!connectionManager.isConnected()) {
-            showTopToast("You must be connected to the server to make a call.");
-            return;
-        }
-
-        // 3. Check if the server has assigned us an ID yet.
-        String myIdFromServer = connectionManager.getMyServerId();
+        String myIdFromServer = connectionService.getMyServerId();
         if (myIdFromServer == null) {
             showTopToast("Still syncing user ID with server, please wait.");
             return;
         }
-
-        // 4. All checks passed, start the UserSelectionActivity.
         Intent intent = new Intent(this, UserSelectionActivity.class);
         intent.putExtra("isVideo", isVideo);
-        intent.putExtra("myUserID", myIdFromServer); // Pass the correct server-provided ID!
+        intent.putExtra("myUserID", myIdFromServer);
         startActivity(intent);
     }
 
@@ -692,12 +808,13 @@ public class ChatActivity extends AppCompatActivity
                     System.exit(0);
                 }).setNegativeButton("No", null).show();
     }
-
     private void logout() {
         new AlertDialog.Builder(this)
                 .setTitle("Logout").setMessage("Are you sure you want to logout?")
                 .setPositiveButton("Yes", (dialog, which) -> {
-                    connectionManager.disconnect();
+                    if (isServiceBound) {
+                        connectionService.disconnect();
+                    }
                     getSharedPreferences("ChatPrefs", MODE_PRIVATE).edit().remove("nickname").apply();
                     startActivity(new Intent(this, NicknameActivity.class)
                             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));

@@ -217,12 +217,24 @@ public class ConnectionManager {
             }
         });
     }
+
     public void changeNickname(String newNickname) {
+        Timber.d("9. ConnectionManager: changeNickname() called with new name: '%s'", newNickname);
+        Timber.d("   - Current internal nickname is: '%s'", currentNickname);
+        Timber.d("   - Are the nicknames different? %s", !newNickname.equals(currentNickname));
+        Timber.d("   - Is connected? %s", isConnected());
+
         if (isConnected() && out != null && !newNickname.equals(currentNickname)) {
-            currentNickname = newNickname;
-            new Thread(() -> {
+            Timber.d("10. ConnectionManager: All conditions MET. Preparing to send command.");
+            this.currentNickname = newNickname;
+
+
+            networkExecutor.execute(() -> {
+                Timber.d("11. ConnectionManager: EXECUTOR is now sending '/nick %s' to the server.", newNickname);
                 out.println("/nick " + newNickname);
-            }).start();
+            });
+        } else {
+            Timber.e("12. ConnectionManager: SKIPPING NICKNAME CHANGE COMMAND. A condition was not met.");
         }
     }
 

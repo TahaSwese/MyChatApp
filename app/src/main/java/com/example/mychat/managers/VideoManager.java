@@ -1,3 +1,4 @@
+// File: VideoManager.java (The Corrected Version)
 package com.example.mychat.managers;
 
 import android.annotation.SuppressLint;
@@ -7,36 +8,43 @@ import android.net.Uri;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.widget.Toast;
+
 import com.example.mychat.models.ChatMessage;
+import com.example.mychat.services.ConnectionService; // Ensure service is imported
+
 import java.io.InputStream;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
 import timber.log.Timber;
 
 public class VideoManager {
 
-    // --- Listener for UI updates ---
     public interface VideoSendListener {
-        void onVideoSendStart(ChatMessage message); // Tell UI to add a placeholder with progress bar
+        void onVideoSendStart(ChatMessage message);
         void onProgressUpdate(String messageId, int progress);
         void onVideoSendComplete(String messageId);
         void onVideoSendFailed(String messageId);
     }
 
     public static final int PICK_VIDEO = 2001;
-    private static final int CHUNK_SIZE = 16384; // Send video in 16KB chunks
+    private static final int CHUNK_SIZE = 16384; // 16KB chunks for video
 
     private final Activity activity;
-    private final ConnectionManager connectionManager;
+    private ConnectionService connectionService; // This will be set by the activity
     private final VideoSendListener listener;
     private final ExecutorService videoExecutor;
 
-    public VideoManager(Activity activity, ConnectionManager connectionManager, VideoSendListener listener) {
+    public VideoManager(Activity activity, ConnectionService connectionService, VideoSendListener listener) {
         this.activity = activity;
-        this.connectionManager = connectionManager;
+        this.connectionService = connectionService; // Can be initially null
         this.listener = listener;
         this.videoExecutor = Executors.newSingleThreadExecutor();
+    }
+
+    public void setConnectionManager(ConnectionService service) {
+        this.connectionService = service;
     }
 
     public void pickVideo() {
@@ -48,59 +56,81 @@ public class VideoManager {
         if (requestCode == PICK_VIDEO && resultCode == Activity.RESULT_OK && data != null) {
             Uri videoUri = data.getData();
             if (videoUri != null) {
+                // Call the sending logic
                 sendVideo(videoUri);
             }
         }
     }
+
     private void sendVideo(Uri videoUri) {
-        if (!connectionManager.isConnected()) {
+        // --- CRITICAL CHECK ---
+        // Ensure the service is bound and the connection is active.
+        if (connectionService == null || !connectionService.isConnected()) {
             Toast.makeText(activity, "Not connected to server.", Toast.LENGTH_SHORT).show();
+            Timber.e("sendVideo failed: service is null or not connected.");
             return;
         }
 
         String messageId = "vid_" + System.currentTimeMillis();
-        String myNickname = connectionManager.getCurrentNickname();
-        String myServerId = connectionManager.getMyServerId(); // <-- Get the stable ID
+        String myNickname = connectionService.getCurrentNickname();
+        String myServerId = connectionService.getMyServerId();
 
-        // --- THIS IS THE CORRECTED CONSTRUCTOR CALL ---
+        // Create the placeholder message for the UI
         ChatMessage placeholder = new ChatMessage(
                 messageId,
                 System.currentTimeMillis(),
                 myNickname,
-                myServerId, // <-- The missing argument
-                ChatMessage.MessageType.VIDEO_SENDING,
+                myServerId,
+                ChatMessage.MessageType.VIDEO_SENDING, // This type will show the progress bar
                 videoUri.toString()
         );
 
+        // Add the placeholder to the UI immediately
         listener.onVideoSendStart(placeholder);
 
-        // Pass the ID to the background sending task
+        // Start the background task to read the file and send it
         videoExecutor.execute(() -> sendVideoInChunks(videoUri, messageId, myServerId, myNickname));
     }
 
     private void sendVideoInChunks(Uri videoUri, String messageId, String serverId, String nickname) {
-        try (InputStream inputStream = activity.getContentResolver().openInputStream(videoUri)) {
-            if (inputStream == null) { throw new Exception("Could not open video file."); }
+        // Check again inside the background thread just to be safe.
+        if (connectionService == null) {
+            Timber.e("sendVideoInChunks failed: connectionService is null!");
+            activity.runOnUiThread(() -> listener.onVideoSendFailed(messageId));
+            return;
+        }
 
-            @SuppressLint("Recycle") long fileSize = Objects.requireNonNull(activity.getContentResolver().openFileDescriptor(videoUri, "r")).getStatSize();
+        try (InputStream inputStream = activity.getContentResolver().openInputStream(videoUri)) {
+            if (inputStream == null) {
+                throw new Exception("Could not open video file stream from URI.");
+            }
+
+            @SuppressLint("Recycle")
+            long fileSize = Objects.requireNonNull(activity.getContentResolver().openFileDescriptor(videoUri, "r")).getStatSize();
             long totalBytesSent = 0;
 
-            // Send ID and nickname in the start command
-            connectionManager.sendMessage("/video_start " + serverId + " " + messageId + " " + nickname);
+            Timber.d("Sending /video_start command...");
+            // Use the connectionService to send the START command
+            connectionService.sendMessage("/video_start " + serverId + " " + messageId + " " + nickname);
 
             byte[] buffer = new byte[CHUNK_SIZE];
             int bytesRead;
 
             while ((bytesRead = inputStream.read(buffer)) != -1) {
+                // Encode each chunk and send it using the service
                 String chunk = Base64.encodeToString(buffer, 0, bytesRead, Base64.NO_WRAP);
-                connectionManager.sendMessage("/video_data " + chunk);
+                connectionService.sendMessage("/video_data " + chunk);
 
+                // Update the progress bar on the UI thread
                 totalBytesSent += bytesRead;
                 int progress = (int) ((totalBytesSent * 100) / fileSize);
-                activity.runOnUiThread(() -> listener.onProgressUpdate(messageId, progress));
+                final int finalProgress = progress;
+                activity.runOnUiThread(() -> listener.onProgressUpdate(messageId, finalProgress));
             }
 
-            connectionManager.sendMessage("/video_end");
+            // Send the final END command
+            Timber.d("Sending /video_end command.");
+            connectionService.sendMessage("/video_end");
             activity.runOnUiThread(() -> listener.onVideoSendComplete(messageId));
 
         } catch (Exception e) {

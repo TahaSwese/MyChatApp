@@ -1,7 +1,5 @@
 package com.example.mychat.models;
 
-import android.net.Uri;
-
 public class ChatMessage {
 
     public enum MessageType {
@@ -51,5 +49,4 @@ public class ChatMessage {
     public void setSender(String sender) { this.sender = sender; } // To update name after a /nickchange
     public void setType(MessageType type) { this.type = type; }
     public void setProgress(int progress) { this.progress = progress; }
-    public void setMediaPath(String mediaPath) { this.mediaPath = mediaPath; }
 }

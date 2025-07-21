@@ -7,14 +7,12 @@ import android.net.Uri;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.widget.Toast;
-
 import com.example.mychat.models.ChatMessage;
-
+import com.example.mychat.services.ConnectionService;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-
 import timber.log.Timber;
 
 public class ImageManager {
@@ -32,15 +30,19 @@ public class ImageManager {
     private static final int CHUNK_SIZE = 4096;
 
     private final Activity activity;
-    private final ConnectionManager connectionManager;
+    private ConnectionService connectionService;
     private final ImageSendListener listener;
     private final ExecutorService imageExecutor;
 
-    public ImageManager(Activity activity, ConnectionManager connectionManager, ImageSendListener listener) {
+    public ImageManager(Activity activity, ConnectionService connectionService, ImageSendListener listener) {
         this.activity = activity;
-        this.connectionManager = connectionManager;
+        this.connectionService = connectionService;
         this.listener = listener;
         this.imageExecutor = Executors.newSingleThreadExecutor();
+    }
+
+    public void setConnectionManager(ConnectionService service) {
+        this.connectionService = service;
     }
 
     public void pickImage() {
@@ -58,27 +60,26 @@ public class ImageManager {
     }
 
     private void processAndSendImage(Uri imageUri) {
-        if (!connectionManager.isConnected()) {
+        // --- CORRECTED: Use connectionService for all checks and calls ---
+        if (connectionService == null || !connectionService.isConnected()) {
             Toast.makeText(activity, "Not connected to server.", Toast.LENGTH_SHORT).show();
             return;
         }
 
         String messageId = "img_" + System.currentTimeMillis();
-        String myNickname = connectionManager.getCurrentNickname();
-        String myServerId = connectionManager.getMyServerId(); // <-- Get the stable ID
+        // Use the service to get user info
+        String myNickname = connectionService.getCurrentNickname();
+        String myServerId = connectionService.getMyServerId();
 
-        // --- THIS IS THE CORRECTED CONSTRUCTOR CALL ---
-        // We now include the 'myServerId' as required by the new ChatMessage model.
         ChatMessage placeholder = new ChatMessage(
                 messageId,
                 System.currentTimeMillis(),
                 myNickname,
-                myServerId, // <-- The missing argument
+                myServerId,
                 ChatMessage.MessageType.IMAGE,
                 imageUri.toString()
         );
-        placeholder.setProgress(-1); // Use -1 as a special value for "loading"
-
+        placeholder.setProgress(-1);
         listener.onImageSendStart(placeholder);
 
         imageExecutor.execute(() -> {
@@ -87,7 +88,6 @@ public class ImageManager {
                 Bitmap compressed = compressBitmap(bitmap);
                 String base64Image = bitmapToBase64(compressed);
 
-                // The server needs the ID as well to identify the sender.
                 sendImageInChunks(base64Image, myServerId, myNickname);
 
                 activity.runOnUiThread(() -> listener.onImageSendComplete(messageId));
@@ -99,17 +99,23 @@ public class ImageManager {
     }
 
     private void sendImageInChunks(String base64Image, String serverId, String nickname) {
-        try {
-            connectionManager.sendMessage("/img_start " + serverId + " " + nickname);
+        // --- CORRECTED: Check for null service before using it ---
+        if (connectionService == null) {
+            Timber.e("sendImageInChunks called, but connectionService is null!");
+            return;
+        }
 
-            // Send the data in chunks (this part is unchanged)
+        try {
+            // Use the service to send messages
+            connectionService.sendMessage("/img_start " + serverId + " " + nickname);
+
             for (int i = 0; i < base64Image.length(); i += CHUNK_SIZE) {
                 int end = Math.min(base64Image.length(), i + CHUNK_SIZE);
                 String chunk = base64Image.substring(i, end);
-                connectionManager.sendMessage("/img_data " + chunk);
+                connectionService.sendMessage("/img_data " + chunk);
             }
 
-            connectionManager.sendMessage("/img_end");
+            connectionService.sendMessage("/img_end");
         } catch (Exception e) {
             Timber.e(e, "Failed to send image in chunks");
             activity.runOnUiThread(() -> Toast.makeText(activity, "Error sending image.", Toast.LENGTH_SHORT).show());
