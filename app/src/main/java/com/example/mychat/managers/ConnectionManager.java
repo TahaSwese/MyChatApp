@@ -3,8 +3,6 @@ package com.example.mychat.managers;
 import android.os.Handler;
 import android.os.Looper;
 import com.example.mychat.adapters.UserAdapter;
-import org.json.JSONException;
-import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -12,11 +10,7 @@ import java.io.PrintWriter;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
-import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import timber.log.Timber;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -122,92 +116,74 @@ public class ConnectionManager {
         listenThread = new Thread(this::listenForMessages);
         listenThread.start();
     }
-
     private void listenForMessages() {
         try {
+            StringBuilder chunkedData = new StringBuilder();
+            boolean isReceivingImage = false;
+            boolean isReceivingVideo = false;
+            String currentVideoMessageId = "";
+            String currentSender = "";
+
             String line;
             while (isConnected && (line = in.readLine()) != null) {
-
-                // --- ADD THIS LINE FOR DEBUGGING ---
                 Timber.tag("ServerMessage").d("RAW: %s", line);
-                // --- END OF ADDED LINE ---
 
-                if ("/ping".equalsIgnoreCase(line)) {
-                    // The server is checking if we're alive. We must respond immediately.
-                    sendMessage("/pong");
-                    // We don't want to show "ping" in the chat, so we skip to the next message.
-                    continue;
-                }
-
-                Pattern idPattern = Pattern.compile("\\(Your ID: (\\d+)\\)");
-                Matcher idMatcher = idPattern.matcher(line);
-                if (idMatcher.find()) {
-                    // If we find it, store the captured number (group 1)
-                    myServerId = idMatcher.group(1);
-                    Timber.tag("ConnectionManager").d("SUCCESS: Captured my server ID as: " + myServerId);
+                if (line.startsWith("(Your ID: ") && line.endsWith(")")) {
+                    // Parse the ID from the string, e.g., "(Your ID: 1234)" -> "1234"
+                    String newId = line.substring("(Your ID: ".length(), line.length() - 1);
+                    this.myServerId = newId;
                     if (listener != null) {
-                        handler.post(() -> listener.onIdAssigned(myServerId));
+                        handler.post(() -> listener.onIdAssigned(newId));
                     }
                     continue;
                 }
-                if (line.startsWith("/userlist ")) {
-                    if (userListListener != null) {
-                        try {
-                            String jsonString = line.substring("/userlist ".length());
-                            JSONObject json = new JSONObject(jsonString);
-                            List<UserAdapter.User> users = new ArrayList<>();
-
-                            Iterator<String> keys = json.keys();
-                            while(keys.hasNext()) {
-                                String userId = keys.next();
-                                JSONObject userData = json.getJSONObject(userId);
-                                String nickname = userData.getString("nickname");
-                                String status = userData.getString("status");
-                                users.add(new UserAdapter.User(userId, nickname, status));
-                            }
-                            handler.post(() -> userListListener.onUserListReceived(users));
-
-                        } catch (JSONException e) {/* ... */ }
-                    }
+                if ("/ping".equalsIgnoreCase(line)) {
+                    sendMessage("/pong");
                     continue;
                 }
-                else if (line.startsWith("/statusupdate ")) {
-                    if (userListListener != null) {
-                        String[] parts = line.split(" ");
-                        if (parts.length == 3) {
-                            String userId = parts[1];
-                            String status = parts[2];
-                            handler.post(() -> userListListener.onUserStatusChanged(userId, status));
-                        }
-                    }
-                    continue;
-                }
-                // Handle image start marker (Your existing code)
+                // --- NEW/MODIFIED CHUNKING LOGIC ---
                 if (line.startsWith("/img_start ")) {
-                    String sender = line.substring(11);
-                    StringBuilder imageData = new StringBuilder();
-                    // Collect image chunks
-                    String chunk;
-                    while ((chunk = in.readLine()) != null) {
-                        if (chunk.equals("/img_end")) {
-                            break;
-                        }
-                        imageData.append(chunk);
-                    }
-                    String finalMessage = "/img " + sender + " " + imageData.toString();
-                    // Post to main handler
-                    String finalMessageForHandler = finalMessage;
-                    handler.post(() -> handleIncomingMessage(finalMessageForHandler));
-                } else {
-                    // Regular message (Your existing code)
-                    String finalLine = line;
-                    handler.post(() -> handleIncomingMessage(finalLine));
+                    isReceivingImage = true;
+                    chunkedData.setLength(0);
+                    currentSender = line.substring(11);
+                    continue;
+                } else if (line.startsWith("/video_start ")) {
+                    isReceivingVideo = true;
+                    chunkedData.setLength(0);
+                    String[] parts = line.substring(13).split(" ", 2); // id sender
+                    currentVideoMessageId = parts[0];
+                    currentSender = parts[1];
+                    continue;
                 }
+                if (isReceivingImage) {
+                    if (line.equals("/img_end")) {
+                        isReceivingImage = false;
+                        String finalMessage = "/img " + currentSender + " " + chunkedData.toString();
+                        handler.post(() -> handleIncomingMessage(finalMessage));
+                    } else if(line.startsWith("/img_data ")) { // Defensive check
+                        chunkedData.append(line.substring(10));
+                    }
+                    continue;
+                }
+                if (isReceivingVideo) {
+                    if (line.equals("/video_end")) {
+                        isReceivingVideo = false;
+                        // Assemble message in format: /video <sender> <id> <data>
+                        String finalMessage = "/video " + currentSender + " " + currentVideoMessageId + " " + chunkedData.toString();
+                        handler.post(() -> handleIncomingMessage(finalMessage));
+                    } else if (line.startsWith("/video_data ")){ // Defensive check
+                        chunkedData.append(line.substring(12));
+                    }
+                    continue;
+                }
+                // Handle all other non-chunked messages
+                final String finalLine = line;
+                handler.post(() -> handleIncomingMessage(finalLine));
             }
         } catch (IOException e) {
             Timber.tag("ListenThread").e(e, "Error reading from server, connection likely lost.");
         } finally {
-            if (isConnected) { // Prevent calling disconnect twice
+            if (isConnected) {
                 disconnect();
             }
         }

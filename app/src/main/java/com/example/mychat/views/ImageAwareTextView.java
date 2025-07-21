@@ -18,8 +18,8 @@ import java.util.regex.Pattern;
 public class ImageAwareTextView extends AppCompatTextView {
     private static final String IMAGE_PATTERN = "\\[IMAGE:(.*?)\\]";
     private static final Pattern pattern = Pattern.compile(IMAGE_PATTERN);
-    private static final int MAX_IMAGE_WIDTH = 500;
-    private static final int MAX_IMAGE_HEIGHT = 500;
+    private static final int MAX_IMAGE_WIDTH = 100;
+    private static final int MAX_IMAGE_HEIGHT = 100;
 
     public ImageAwareTextView(Context context) {
         super(context);

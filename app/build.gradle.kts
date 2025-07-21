@@ -4,12 +4,12 @@ plugins {
 
 android {
     namespace = "com.example.mychat"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.mychat"
         minSdk = 28
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 
@@ -27,8 +27,8 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_18
-        targetCompatibility = JavaVersion.VERSION_18
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     // Enable ABI splits to reduce APK size
@@ -45,6 +45,10 @@ android {
 dependencies {
     implementation(libs.drawerlayout)
     implementation(libs.photoview)
+    implementation (libs.github.glide)
+    annotationProcessor (libs.compiler)
+    implementation (libs.recyclerview)
+    implementation (libs.cardview)
     implementation (libs.zego.uikit.prebuilt.call.android)
     implementation(libs.appcompat)
     implementation(libs.material)

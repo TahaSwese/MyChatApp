@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Toast;
+import android.view.Gravity;
 import androidx.appcompat.app.AppCompatActivity;
 import com.example.mychat.R;
 import com.example.mychat.activities.ChatActivity;
@@ -16,6 +17,13 @@ public class NicknameActivity extends AppCompatActivity {
     EditText nicknameInput;
     Button saveNicknameBtn;
     private boolean isChangingNickname = false;
+
+    // Utility method to show Toast at the top
+    private void showTopToast(String message) {
+        Toast toast = Toast.makeText(this, message, Toast.LENGTH_SHORT);
+        toast.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 100);
+        toast.show();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,12 +44,12 @@ public class NicknameActivity extends AppCompatActivity {
             String newNickname = nicknameInput.getText().toString().trim();
 
             if (newNickname.isEmpty()) {
-                Toast.makeText(this, "Please enter a nickname", Toast.LENGTH_SHORT).show();
+                showTopToast("Please enter a nickname");
                 return;
             }
 
             if (newNickname.length() > 20) {
-                Toast.makeText(this, "Nickname too long (max 20 characters)", Toast.LENGTH_SHORT).show();
+                showTopToast("Nickname too long (max 20 characters)");
                 return;
             }
 
@@ -49,7 +57,7 @@ public class NicknameActivity extends AppCompatActivity {
             editor.putString("nickname", newNickname);
             editor.apply();
 
-            Toast.makeText(this, "Nickname saved!", Toast.LENGTH_SHORT).show();
+            showTopToast("Nickname saved!");
 
             if (isChangingNickname) {
                 // Return result to ChatActivity

@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="16dp"
+    android:padding="0dp"
     android:background="?android:colorBackground">
 
     <!-- Title bar -->
@@ -20,7 +20,8 @@
     <!-- Zoomable image container -->
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="400dp"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:background="?android:colorBackground">
 
         <!-- PhotoView for pinch-to-zoom functionality -->
@@ -64,7 +65,8 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center"
-        android:paddingTop="8dp">
+        android:paddingTop="8dp"
+        android:maxHeight="56dp">
 
         <Button
             android:id="@+id/btn_save_image"
@@ -76,7 +78,9 @@
             android:background="@android:color/transparent"
             android:textColor="?android:textColorPrimary"
             android:drawableLeft="@android:drawable/ic_menu_save"
-            android:drawablePadding="8dp" />
+            android:drawablePadding="8dp"
+            android:singleLine="true"
+            android:ellipsize="end" />
 
         <Button
             android:id="@+id/btn_rotate_image"
@@ -87,7 +91,9 @@
             android:drawablePadding="8dp"
             android:background="@android:color/transparent"
             android:textColor="?android:textColorPrimary"
-            style="@style/Widget.AppCompat.Button.Borderless" />
+            style="@style/Widget.AppCompat.Button.Borderless"
+            android:singleLine="true"
+            android:ellipsize="end" />
 
         <Button
             android:id="@+id/btn_share_image"
@@ -98,8 +104,9 @@
             android:drawablePadding="8dp"
             android:background="@android:color/transparent"
             android:textColor="?android:textColorPrimary"
-            style="@style/Widget.AppCompat.Button.Borderless" />
-
+            style="@style/Widget.AppCompat.Button.Borderless"
+            android:singleLine="true"
+            android:ellipsize="end" />
     </LinearLayout>
 
 </LinearLayout>
